@@ -136,6 +136,15 @@ EARLY_STOPPING_PATIENCE = int(os.getenv("QWEN_EARLY_STOPPING_PATIENCE", "3"))
 EARLY_STOPPING_THRESHOLD = float(os.getenv("QWEN_EARLY_STOPPING_THRESHOLD", "0.0"))
 LOAD_BEST_MODEL_AT_END = _env_bool("QWEN_LOAD_BEST_MODEL_AT_END", "true")
 
+# Checkpoint & final-model Hugging Face Hub sync
+PULL_CKPT_FROM_HUB = os.getenv("QWEN_PULL_CKPT_FROM_HUB", "").strip()
+PULL_CKPT_NAME = os.getenv("QWEN_PULL_CKPT_NAME", "latest").strip() or "latest"
+PULL_CKPT_FORCE = _env_bool("QWEN_PULL_CKPT_FORCE", "false")
+PUSH_CKPT_TO_HUB = os.getenv("QWEN_PUSH_CKPT_TO_HUB", "").strip()
+PUSH_CKPT_ON_SAVE = _env_bool("QWEN_PUSH_CKPT_ON_SAVE", "false")
+PUSH_FINAL_TO_HUB = os.getenv("QWEN_PUSH_FINAL_TO_HUB", "").strip()
+HUB_PRIVATE = _env_bool("QWEN_HUB_PRIVATE", "true")
+
 PAD_TOKEN_ID = int(os.getenv("QWEN_PAD_TOKEN_ID", "151643"))
 PAD_TO_MULTIPLE_OF = int(os.getenv("QWEN_PAD_TO_MULTIPLE_OF", "8"))
 DATALOADER_NUM_WORKERS = int(

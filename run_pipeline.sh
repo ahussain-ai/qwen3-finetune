@@ -52,6 +52,12 @@ DRY_RUN=false
 PYTHON_BIN=""
 PUSH_TO_HUB=""
 PULL_FROM_HUB=""
+PULL_CKPT_FROM_HUB="${QWEN_PULL_CKPT_FROM_HUB:-}"
+PULL_CKPT_NAME="${QWEN_PULL_CKPT_NAME:-latest}"
+PULL_CKPT_FORCE="${QWEN_PULL_CKPT_FORCE:-false}"
+PUSH_CKPT_TO_HUB="${QWEN_PUSH_CKPT_TO_HUB:-}"
+PUSH_CKPT_ON_SAVE="${QWEN_PUSH_CKPT_ON_SAVE:-false}"
+PUSH_FINAL_TO_HUB="${QWEN_PUSH_FINAL_TO_HUB:-}"
 HUB_PUBLIC=false
 
 usage() {
@@ -103,7 +109,13 @@ Flow & Recovery Controls:
   --no-resume               Disable auto-resume from latest checkpoint
   --push-to-hub REPO        Push validated prepared dataset to HF Hub (e.g. user/my-dataset)
   --pull-from-hub REPO      Pull prepared dataset from HF Hub into --data-dir (skips prep)
-  --hub-public              Push HF dataset repo as public (default: private)
+  --pull-ckpt-from-hub REPO Pull checkpoint from HF Hub into --ckpt-dir before training
+  --pull-ckpt-name NAME     Checkpoint to pull: 'latest' (default), step, checkpoint-<step>, or 'all'
+  --force-pull-ckpt         Re-download checkpoint even if it already exists in --ckpt-dir
+  --push-ckpt-to-hub REPO   Push latest checkpoint in --ckpt-dir to HF Hub after training
+  --push-ckpt-on-save       Also upload each checkpoint-<step> immediately on save steps
+  --push-final-to-hub REPO  Push exported --final-dir model & tokenizer to HF Hub after training
+  --hub-public              Push HF dataset/model/checkpoint repos as public (default: private)
   --python PATH             Python interpreter path (auto-detected if omitted)
   --dry-run                 Print resolved config and commands without executing
   -h, --help                Show this help and exit
@@ -174,6 +186,12 @@ while [[ $# -gt 0 ]]; do
     --no-resume) AUTO_RESUME=false; shift ;;
     --push-to-hub) require_arg "$1" "${2:-}"; PUSH_TO_HUB="$2"; shift 2 ;;
     --pull-from-hub) require_arg "$1" "${2:-}"; PULL_FROM_HUB="$2"; shift 2 ;;
+    --pull-ckpt-from-hub) require_arg "$1" "${2:-}"; PULL_CKPT_FROM_HUB="$2"; shift 2 ;;
+    --pull-ckpt-name) require_arg "$1" "${2:-}"; PULL_CKPT_NAME="$2"; shift 2 ;;
+    --force-pull-ckpt) PULL_CKPT_FORCE=true; shift ;;
+    --push-ckpt-to-hub) require_arg "$1" "${2:-}"; PUSH_CKPT_TO_HUB="$2"; shift 2 ;;
+    --push-ckpt-on-save) PUSH_CKPT_ON_SAVE=true; shift ;;
+    --push-final-to-hub) require_arg "$1" "${2:-}"; PUSH_FINAL_TO_HUB="$2"; shift 2 ;;
     --hub-public) HUB_PUBLIC=true; shift ;;
     --python) require_arg "$1" "${2:-}"; PYTHON_BIN="$2"; shift 2 ;;
     --dry-run) DRY_RUN=true; shift ;;
@@ -262,6 +280,20 @@ if [[ "$AUTO_RESUME" == true ]]; then
 else
   export QWEN_RESUME_FROM_CHECKPOINT=""
 fi
+if [[ "$HUB_PUBLIC" == true ]]; then
+  export QWEN_HUB_PRIVATE="false"
+else
+  export QWEN_HUB_PRIVATE="true"
+fi
+export QWEN_PULL_CKPT_FROM_HUB=""
+if [[ "$PUSH_CKPT_ON_SAVE" == true && -n "$PUSH_CKPT_TO_HUB" ]]; then
+  export QWEN_PUSH_CKPT_TO_HUB="$PUSH_CKPT_TO_HUB"
+  export QWEN_PUSH_CKPT_ON_SAVE="true"
+else
+  export QWEN_PUSH_CKPT_TO_HUB=""
+  export QWEN_PUSH_CKPT_ON_SAVE="false"
+fi
+export QWEN_PUSH_FINAL_TO_HUB=""
 export PYTHONUNBUFFERED=1
 
 CURRENT_STEP="initialization"
@@ -365,6 +397,15 @@ run_step() {
   if [[ -n "$PUSH_TO_HUB" ]]; then
     echo "Push to HF Hub   : $PUSH_TO_HUB (public=$HUB_PUBLIC)"
   fi
+  if [[ -n "$PULL_CKPT_FROM_HUB" ]]; then
+    echo "Pull ckpt Hub    : $PULL_CKPT_FROM_HUB (checkpoint=$PULL_CKPT_NAME)"
+  fi
+  if [[ -n "$PUSH_CKPT_TO_HUB" ]]; then
+    echo "Push ckpt Hub    : $PUSH_CKPT_TO_HUB (public=$HUB_PUBLIC)"
+  fi
+  if [[ -n "$PUSH_FINAL_TO_HUB" ]]; then
+    echo "Push final Hub   : $PUSH_FINAL_TO_HUB (public=$HUB_PUBLIC)"
+  fi
   echo "================================================================="
 } | _emit
 
@@ -458,7 +499,7 @@ else
     "$PYTHON_BIN" -m hardware.smoke_test --model-name "$MODEL_NAME" --data-dir "$DATA_DIR"
 fi
 
-# Step 5: Fine-tuning
+# Step 5: Fine-tuning (with optional Hub checkpoint pull before training)
 if [[ "$SKIP_TRAIN" == true ]]; then
   log_msg "Skipping 05_train (--skip-train)."
   record_status "05_train" "SKIPPED" "0" "--skip-train"
@@ -466,7 +507,46 @@ elif [[ "$FORCE_TRAIN" == false && -f "${FINAL_DIR}/model.safetensors" ]]; then
   log_msg "Skipping 05_train (${FINAL_DIR}/model.safetensors already exists; pass --force-train to retrain)."
   record_status "05_train" "SKIPPED" "0" "final model exists"
 else
+  if [[ -n "$PULL_CKPT_FROM_HUB" ]]; then
+    PULL_CKPT_CMD=(
+      "$PYTHON_BIN" -m training.hub_sync pull
+      --repo-id "$PULL_CKPT_FROM_HUB"
+      --output-dir "$CKPT_DIR"
+      --checkpoint "$PULL_CKPT_NAME"
+    )
+    if [[ "$PULL_CKPT_FORCE" == true ]]; then
+      PULL_CKPT_CMD+=(--force)
+    fi
+    run_step "04b_pull_checkpoint" "04b_pull_checkpoint.log" "${PULL_CKPT_CMD[@]}"
+  fi
   run_step "05_train" "05_train.log" "$PYTHON_BIN" main.py
+fi
+
+# Optional Step 5b/5c: Push latest checkpoint or exported final model to HF Hub
+if [[ -n "$PUSH_CKPT_TO_HUB" ]]; then
+  PUSH_CKPT_CMD=(
+    "$PYTHON_BIN" -m training.hub_sync push
+    --repo-id "$PUSH_CKPT_TO_HUB"
+    --ckpt-dir "$CKPT_DIR"
+    --checkpoint latest
+  )
+  if [[ "$HUB_PUBLIC" == true ]]; then
+    PUSH_CKPT_CMD+=(--public)
+  fi
+  run_step "05b_push_checkpoint" "05b_push_checkpoint.log" "${PUSH_CKPT_CMD[@]}"
+fi
+
+if [[ -n "$PUSH_FINAL_TO_HUB" ]]; then
+  PUSH_FINAL_CMD=(
+    "$PYTHON_BIN" -m training.hub_sync push
+    --repo-id "$PUSH_FINAL_TO_HUB"
+    --ckpt-dir "$FINAL_DIR"
+    --at-root
+  )
+  if [[ "$HUB_PUBLIC" == true ]]; then
+    PUSH_FINAL_CMD+=(--public)
+  fi
+  run_step "05c_push_final_model" "05c_push_final_model.log" "${PUSH_FINAL_CMD[@]}"
 fi
 
 # Step 6: Base vs. trained model evaluation

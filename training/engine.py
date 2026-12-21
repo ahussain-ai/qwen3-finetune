@@ -25,6 +25,8 @@ from config import (
     EVAL_MAX_SAMPLES, EVAL_SAMPLE_RATIO, EVAL_SAMPLE_SEED, SAVE_STEPS,
     LOGGING_STEPS, SAVE_TOTAL_LIMIT, EARLY_STOPPING_PATIENCE,
     EARLY_STOPPING_THRESHOLD, LOAD_BEST_MODEL_AT_END,
+    PULL_CKPT_FROM_HUB, PULL_CKPT_NAME, PULL_CKPT_FORCE,
+    PUSH_CKPT_TO_HUB, PUSH_CKPT_ON_SAVE, PUSH_FINAL_TO_HUB, HUB_PRIVATE,
     PAD_TOKEN_ID, PAD_TO_MULTIPLE_OF, DATALOADER_NUM_WORKERS, SPLIT_SEED,
     EVAL_COMPARE_BASE, EVAL_SPLITS, EVAL_GENERATION_SAMPLES,
     EVAL_MAX_NEW_TOKENS, EVAL_TEMPERATURE, EVAL_TOP_P,MAX_STEPS,
@@ -34,6 +36,13 @@ from data.validate_dataset import (
     ensure_conversational_dataset,
     load_tokenizer,
     validate_dataset,
+)
+from training.hub_sync import (
+    HubCheckpointSyncCallback,
+    list_local_checkpoints,
+    pull_checkpoint_from_hub,
+    push_checkpoint_to_hub,
+    push_final_model_to_hub,
 )
 from training.replay_sampler import (
     InterleavedReplaySampler,
@@ -285,8 +294,22 @@ def run_training():
 
     use_fp16, use_bf16, precision_label = resolve_precision(PRECISION)
     warmup_kwargs, warmup_label = _resolve_warmup_kwargs(WARMUP_STEPS)
+    effective_resume_setting = RESUME_FROM_CHECKPOINT
+    if (
+        PULL_CKPT_FROM_HUB
+        and (RESUME_FROM_CHECKPOINT or "").strip().lower() not in {"false", "none", "0", "no"}
+    ):
+        pull_checkpoint_from_hub(
+            repo_id=PULL_CKPT_FROM_HUB,
+            output_dir=OUTPUT_DIR,
+            checkpoint=PULL_CKPT_NAME,
+            force=PULL_CKPT_FORCE,
+        )
+        if not (RESUME_FROM_CHECKPOINT or "").strip():
+            effective_resume_setting = "auto"
+
     resume_checkpoint = _resolve_resume_checkpoint(
-        RESUME_FROM_CHECKPOINT, OUTPUT_DIR
+        effective_resume_setting, OUTPUT_DIR
     )
 
     training_args = SFTConfig(
@@ -372,6 +395,13 @@ def run_training():
             EarlyStoppingCallback(
                 early_stopping_patience=EARLY_STOPPING_PATIENCE,
                 early_stopping_threshold=EARLY_STOPPING_THRESHOLD,
+            )
+        )
+    if PUSH_CKPT_TO_HUB and PUSH_CKPT_ON_SAVE:
+        callbacks.append(
+            HubCheckpointSyncCallback(
+                repo_id=PUSH_CKPT_TO_HUB,
+                private=HUB_PRIVATE,
             )
         )
 
@@ -540,6 +570,21 @@ def run_training():
                 shutil.copy2(src, os.path.join(FINAL_DIR, filename))
 
     print(f"Final model saved to: {FINAL_DIR}", flush=True)
+
+    if PUSH_CKPT_TO_HUB and list_local_checkpoints(OUTPUT_DIR):
+        push_checkpoint_to_hub(
+            repo_id=PUSH_CKPT_TO_HUB,
+            ckpt_dir=OUTPUT_DIR,
+            checkpoint="latest",
+            private=HUB_PRIVATE,
+        )
+
+    if PUSH_FINAL_TO_HUB:
+        push_final_model_to_hub(
+            repo_id=PUSH_FINAL_TO_HUB,
+            final_dir=FINAL_DIR,
+            private=HUB_PRIVATE,
+        )
 
     # GPU MEMORY
 
