@@ -1,6 +1,8 @@
 # Qwen3-1.7B Assistant-Only Fine-Tuning
 
-Single-GPU supervised fine-tuning (SFT) pipeline for Qwen3 models (default: `Qwen/Qwen3-1.7B`) on Indic instruction data using TRL `SFTTrainer` (`assistant_only_loss=True`), with 25% supervised-token English replay mixing to mitigate catastrophic forgetting, early stopping, checkpoint resume, and standalone base-vs-trained evaluation.
+Single-GPU supervised fine-tuning (SFT) pipeline for Qwen3 models (default: `Qwen/Qwen3-1.7B`) on Indic instruction data using TRL `SFTTrainer` (`assistant_only_loss=True`), with 25% supervised-token English replay mixing to mitigate catastrophic forgetting, early stopping, checkpoint resume, Hugging Face Hub sync, and standalone base-vs-trained evaluation.
+
+> **New to the framework?** Read [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) for an easy-to-follow walkthrough, dataset config examples, and step-by-step use cases.
 
 ## End-to-End Pipeline Quickstart (Dataset -> Training -> Evaluation)
 
@@ -38,8 +40,8 @@ Or run each stage manually:
 
 ### Step 1 — Environment setup
 ```bash
-git clone https://github.com/ahussain-ai/QWEN_3-0.6B-Finetune.git
-cd QWEN_3-0.6B-Finetune
+git clone https://github.com/ahussain-ai/qwen3-finetune.git
+cd qwen3-finetune
 
 # On Colab/H100 images where PyTorch+CUDA is already installed:
 pip install -q "transformers==5.27.1" "datasets==5.2.0" "accelerate==1.16.0" "trl==1.20.0" "pyarrow>=24" numpy pandas tqdm huggingface_hub
